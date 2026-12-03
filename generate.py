@@ -41,8 +41,10 @@ def parse(text):
         if key == 'kop':
             d['kop'] = val
         elif key.startswith('foto '):
-            v = val.lower()
-            if v in ('geen', 'nee') or v.isdigit():
+            v = val.lower().replace(' ', '')
+            if key == 'foto details' and re.fullmatch(r'\d+(,\d+)+', v):     # bijv. 'foto details: 6,2'
+                d['fotos']['details'] = [int(x) for x in v.split(',')]
+            elif v in ('geen', 'nee') or v.isdigit():
                 d['fotos'][key[5:].strip()] = 0 if not v.isdigit() else int(v)
             else:
                 d['fouten'].append(f'"{line}": gebruik een fotonummer of "geen"')
@@ -324,7 +326,13 @@ def build_model(r, m, d, h, sizes, rep):
     if not has_ge:
         n_ge = 0
     # details: alle overige productfoto's (max. 2), zodat geen foto ongebruikt blijft
-    n_det = [k for k in range(2, N + 1) if k not in (n_st, n_ge)][:2] if d['fotos'].get('details', 1) else []
+    det_pick = d['fotos'].get('details', 1)
+    if isinstance(det_pick, list):                    # zelf gekozen detailfoto's
+        n_det = [k for k in det_pick if 1 <= k <= N][:2]
+    elif det_pick and det_pick > 1:                   # één gekozen detailfoto
+        n_det = [det_pick] if det_pick <= N else []
+    else:
+        n_det = [k for k in range(2, N + 1) if k not in (n_st, n_ge)][:2] if det_pick else []
     want = {1, n_st, n_ge, *n_det} - {None, 0}
     for i, src in enumerate(m['photos']):
         if i + 1 not in want:
@@ -337,6 +345,8 @@ def build_model(r, m, d, h, sizes, rep):
     def foto(n):
         return photos[n - 1] if 0 < n <= len(photos) else None
     for k, n in d['fotos'].items():
+        if isinstance(n, list):
+            continue
         if n and not foto(n):
             rep['waarschuwingen'].append(f'foto {k}: foto {n} bestaat niet')
     if not foto(1):
@@ -364,7 +374,9 @@ def build_model(r, m, d, h, sizes, rep):
         out('details', T.details(d['koppen'].get('details', 'Van dichtbij'), det))
 
     ch = r.chart(m['size_chart'])
-    if not ch:
+    if ch and not all(x.get('min') is not None and x.get('max') is not None for x in ch['table']):
+        ch = None                                     # maattabel zonder centimeters (bijv. keuze per teen): geen maathulp
+    elif not ch:
         if '[maatadvies]' in (m['size_chart'] or ''):
             rep['waarschuwingen'].append('Maattabel niet te lezen: geen maathulp')
     elif len(ch['table']) == 1:                                     # one size: één maathulp voor alle varianten
