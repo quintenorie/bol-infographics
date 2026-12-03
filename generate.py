@@ -374,6 +374,7 @@ def build_model(r, m, d, h, sizes, rep):
         out('details', T.details(d['koppen'].get('details', 'Van dichtbij'), det))
 
     ch = r.chart(m['size_chart'])
+    unit = '' if ch and 'schoenmaat' in (ch['label'] + ch['measure']).lower() else 'cm'   # schoenmaat heeft geen eenheid
     if ch and not all(x.get('min') is not None and x.get('max') is not None for x in ch['table']):
         ch = None                                     # maattabel zonder centimeters (bijv. keuze per teen): geen maathulp
     elif not ch:
@@ -384,7 +385,7 @@ def build_model(r, m, d, h, sizes, rep):
         fn = f'{base}-maat-{slug(v)}-{h}.jpg'
         r.jpg(T.maathulp(v, ch['table'], recolor(ch['svg'], ch['template'], ch['measure']), ch['melding'], ch['label'],
                          first_sentence(ch['text']),
-                         upto=bool(re.search(r':\s*tot\s', m['size_chart'], re.I))), os.path.join(IMG, fn))
+                         upto=bool(re.search(r':\s*tot\s', m['size_chart'], re.I)), unit=unit), os.path.join(IMG, fn))
         maat['*'] = fn
     else:
         vals = [x['value'] for x in ch['table']]
@@ -402,7 +403,7 @@ def build_model(r, m, d, h, sizes, rep):
                 continue
             fn = f'{base}-maat-{slug(v)}-{h}.jpg'
             if not os.path.exists(os.path.join(IMG, fn)):
-                r.jpg(T.maathulp(v, table, svg, ch['melding'], ch['label'], first_sentence(ch['text'])), os.path.join(IMG, fn))
+                r.jpg(T.maathulp(v, table, svg, ch['melding'], ch['label'], first_sentence(ch['text']), unit=unit), os.path.join(IMG, fn))
             maat[s] = fn
     return files, maat
 
