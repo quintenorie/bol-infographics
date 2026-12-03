@@ -17,7 +17,7 @@ CODES = {
     'linksrechts': ('arrows-left-right', None), 'baleinen': ('columns', None), 'onesize': ('ruler', None),
     'compressie': ('arrows-in', None), 'stabiel': ('shield-check', None), 'snelsluiting': ('lock-simple-open', None),
     'siliconen': ('drop-half', None), 'neopreen': ('thermometer-hot', None), 'wasbaar': ('washing-machine', None),
-    'koud': ('snowflake', None), 'gewricht': ('bone', None), 'herstel': ('heartbeat', None), 'kind': ('baby', None),
+    'koud': ('snowflake', None), 'gewricht': ('first-aid', None), 'herstel': ('heartbeat', None), 'kind': ('baby', None),
     'lopen': ('person-simple-walk', None), 'toilet': ('toilet', None), 'douche': ('shower', None), 'zitten': ('seat', None),
     'trap': ('stairs', None), 'knippen': ('scissors', None), 'grip': ('hand-grabbing', None), 'onder-kleding': ('t-shirt', None), 'open': ('boot', 'arrows-out-simple'), 'standaard': ('check-circle', None),
 }
