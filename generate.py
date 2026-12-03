@@ -11,7 +11,8 @@ Instellingen (omgevingsvariabelen):
   MAGENTO_TOKEN   access token van de integratie (alleen-lezen)
   PAGES_URL       publieke basis-URL van de site, bijv. https://naam.github.io/bol-infographics
   ONLY_SKUS       optioneel: komma-gescheiden configurable sku's (test)
-  MISSING_LIKE    optioneel: naamfilter voor het overzicht 'tekst ontbreekt' (standaard Varomed%)
+  MISSING_LIKE    optioneel: naamfilters (komma-gescheiden) voor 'tekst ontbreekt', bijv. Varomed%,Medical Brace%
+  FOTOBLADEN_LIKE optioneel: naamfilters voor de fotobladen (anders MISSING_LIKE)
   FIXTURE         optioneel: pad naar een JSON-bestand in plaats van Magento (lokaal testen)
 """
 import os, sys, re, io, unicodedata, json, hashlib, shutil, datetime, html as H, xml.sax.saxutils as X
@@ -20,7 +21,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 import templates as T
 
-TEMPLATE_VERSION = '5'          # ophogen = alles opnieuw maken
+TEMPLATE_VERSION = '6'          # ophogen = alles opnieuw maken
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(ROOT, os.environ.get('OUT_DIR', 'site'))
 WORK = os.path.join(ROOT, '.work')
@@ -90,9 +91,10 @@ class Magento:
     def search(self, filters, page=1):
         p = {'searchCriteria[pageSize]': 100, 'searchCriteria[currentPage]': page}
         for i, (f, v, c) in enumerate(filters):
-            p[f'searchCriteria[filter_groups][{i}][filters][0][field]'] = f
-            p[f'searchCriteria[filter_groups][{i}][filters][0][value]'] = v
-            p[f'searchCriteria[filter_groups][{i}][filters][0][condition_type]'] = c
+            for j, val in enumerate(v if isinstance(v, list) else [v]):   # lijst = OF binnen één groep
+                p[f'searchCriteria[filter_groups][{i}][filters][{j}][field]'] = f
+                p[f'searchCriteria[filter_groups][{i}][filters][{j}][value]'] = val
+                p[f'searchCriteria[filter_groups][{i}][filters][{j}][condition_type]'] = c
         out = []
         while True:
             r = self.get('products', p)
@@ -106,9 +108,12 @@ class Magento:
             self.sets[set_id] = {a['attribute_id']: a for a in self.get(f'products/attribute-sets/{set_id}/attributes')}
         return self.sets[set_id]
 
+    SIZE_HINT = ('size', 'maat', 'grootte')
+
     def models(self):
         only = [s.strip() for s in os.environ.get('ONLY_SKUS', '').split(',') if s.strip()]
-        f = [('type_id', 'configurable', 'eq'), ('bol_infographic', '', 'notnull')]
+        # configurables + losse simples die zelf zichtbaar zijn (kindproducten zijn 'Not Visible Individually')
+        f = [('type_id', 'configurable,simple', 'in'), ('bol_infographic', '', 'notnull'), ('visibility', '2,3,4', 'in')]
         if os.environ.get('INCLUDE_DISABLED') not in ('1', 'true'):
             f.append(('status', '1', 'eq'))      # inactieve producten overslaan
         items = self.search(f)
@@ -117,15 +122,24 @@ class Magento:
         for it in items:
             ca = {c['attribute_code']: c['value'] for c in it.get('custom_attributes', [])}
             photos, labels = self.gallery(it)
-            # maat-attribuut van het configurable product
-            codes = []
+            if it['type_id'] == 'simple':
+                children = [dict(sku=it['sku'], ean=str(ca.get('eancode') or '').strip(), size=None, enabled=True)]
+                yield dict(sku=it['sku'], name=it['name'], text=ca.get('bol_infographic', ''),
+                           size_chart=ca.get('size_chart', ''), photos=photos, labels=labels, children=children)
+                continue
+            # maat-attribuut van het configurable product (kant, verpakking e.d. tellen niet als maat)
+            codes, other = [], False
             try:
                 opts = self.get(f'configurable-products/{it["sku"]}/options/all')
                 attrs = self.set_attrs(it['attribute_set_id'])
                 for o in opts:
                     a = attrs.get(int(o['attribute_id']))
-                    if a:
+                    if not a:
+                        continue
+                    if any(x in a['attribute_code'].lower() for x in self.SIZE_HINT):
                         codes.append((a['attribute_code'], {str(x['value']): x['label'] for x in a.get('options', [])}))
+                    else:
+                        other = True
             except Exception:
                 pass
             children = []
@@ -136,9 +150,9 @@ class Magento:
                 cca = {c['attribute_code']: c['value'] for c in ch.get('custom_attributes', [])}
                 size = None
                 for code, optlabels in codes:
-                    if code in cca:
-                        size = optlabels.get(str(cca[code]), size)
-                if not size:                                  # reserve: maat achter het laatste streepje in de naam
+                    if code in cca and not size:
+                        size = optlabels.get(str(cca[code]))
+                if not size and not codes and not other:      # reserve: maat achter het laatste streepje in de naam
                     m = re.search(r'-\s*([^-]+)\s*$', ch.get('name', ''))
                     size = m.group(1).strip() if m else None
                 children.append(dict(sku=ch['sku'], ean=str(cca.get('eancode') or '').strip(), size=size,
@@ -151,21 +165,26 @@ class Magento:
                 if m.get('media_type') == 'image' and not m.get('disabled')]
         return ([f"{self.base}/media/catalog/product{m['file']}" for m in ents], [m.get('label') or '' for m in ents])
 
+    @staticmethod
+    def likes(var, default):
+        return [x.strip() for x in os.environ.get(var, default).split(',') if x.strip()]
+
     def all_photos(self):
-        """Alle configurables binnen MISSING_LIKE, voor de fotobladen."""
-        items = self.search([('type_id', 'configurable', 'eq'), ('name', os.environ.get('MISSING_LIKE', 'Varomed%'), 'like'),
-                             ('status', '1', 'eq')])
+        """Alle actieve producten binnen FOTOBLADEN_LIKE (of MISSING_LIKE), voor de fotobladen."""
+        like = self.likes('FOTOBLADEN_LIKE', '') or self.likes('MISSING_LIKE', 'Varomed%')
+        items = self.search([('type_id', 'configurable,simple', 'in'), ('visibility', '2,3,4', 'in'),
+                             ('name', like, 'like'), ('status', '1', 'eq')])
         for it in sorted(items, key=lambda i: i['sku']):
             urls, labels = self.gallery(it)
             yield dict(sku=it['sku'], name=it['name'], photos=urls, labels=labels)
 
     def missing(self):
-        like = os.environ.get('MISSING_LIKE', 'Varomed%')
+        like = self.likes('MISSING_LIKE', 'Varomed%')
         if not like:
             return []
-        items = self.search([('type_id', 'configurable', 'eq'), ('bol_infographic', '', 'null'),
+        items = self.search([('type_id', 'configurable,simple', 'in'), ('visibility', '2,3,4', 'in'), ('bol_infographic', '', 'null'),
                              ('name', like, 'like'), ('status', '1', 'eq')])
-        skip = [x.strip().lower() for x in os.environ.get('MISSING_EXCLUDE', 'Hielband').split(',') if x.strip()]
+        skip = [x.strip().lower() for x in os.environ.get('MISSING_EXCLUDE', 'Hielband,Tweede Kans').split(',') if x.strip()]
         return [(i['sku'], i['name']) for i in items if not any(x in i['name'].lower() for x in skip)]
 
 class Fixture:
@@ -346,7 +365,15 @@ def build_model(r, m, d, h, sizes, rep):
 
     ch = r.chart(m['size_chart'])
     if not ch:
-        rep['waarschuwingen'].append('Geen bruikbare maattabel: geen maathulp')
+        if '[maatadvies]' in (m['size_chart'] or ''):
+            rep['waarschuwingen'].append('Maattabel niet te lezen: geen maathulp')
+    elif len(ch['table']) == 1:                                     # one size: één maathulp voor alle varianten
+        v = ch['table'][0]['value']
+        fn = f'{base}-maat-{slug(v)}-{h}.jpg'
+        r.jpg(T.maathulp(v, ch['table'], recolor(ch['svg'], ch['template'], ch['measure']), ch['melding'], ch['label'],
+                         first_sentence(ch['text']),
+                         upto=bool(re.search(r':\s*tot\s', m['size_chart'], re.I))), os.path.join(IMG, fn))
+        maat['*'] = fn
     else:
         vals = [x['value'] for x in ch['table']]
         def match(s):          # 'Maat 36' of '36' -> '36'
@@ -401,7 +428,7 @@ def main():
                 row = dict(ean=c['ean'], sku=c['sku'], parent=m['sku'], size=c['size'] or '')
                 for a in ATTRS:
                     kind = a[len('bol_img_'):]
-                    fn = maat.get(c['size']) if kind == 'maathulp' else files.get(kind)
+                    fn = (maat.get(c['size']) or maat.get('*')) if kind == 'maathulp' else files.get(kind)
                     row[a] = f'{pages}/img/{fn}' if fn else ''
                 feed.append(row)
             rep['files'] = list(files.values()) + list(maat.values())[:1]
@@ -453,7 +480,7 @@ def make_sheets(src):
                 dr.text((x + 20, y + TH + 150), 'foto niet te laden', fill='#b42318', font=fm(20))
             dr.rectangle((x + 6, y + 6, x + W - 6, y + TH - 4), fill='#10282d')
             dr.text((x + 16, y + 12), f'{sku}  ·  foto {nr}', fill='white', font=fb(22))
-            short = name.replace('Varomed ', '').replace('Verbandschoenen ', '').replace('Verbandschoen ', '')
+            short = re.sub(r'^(Varomed|Medical Brace) ', '', name).replace('Verbandschoenen ', '').replace('Verbandschoen ', '')
             dr.text((x + 16, y + 42), short[:34], fill='#cde3e6', font=fm(19))
             dr.rectangle((x, y, x + W - 1, y + W + TH - 1), outline='#d5e6e8', width=2)
             rows.append((b // (C * R) + 1, sku, nr, name, url.split('/media/catalog/product')[-1], label))
