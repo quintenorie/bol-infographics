@@ -12,7 +12,14 @@ CODES = {
     'verband': ('bandaids', None), 'steunzool': ('sneaker', 'plus'), 'stevig': ('person-simple-walk', 'shield-check'),
     'wasbaar30': ('washing-machine', '30°'), 'vocht': ('drop', None), 'warm': ('thermometer-cold', None),
     'licht': ('feather', None), 'zacht': ('hand-heart', None), 'zon': ('sun', None),
-    'breed': ('arrows-out-line-horizontal', None), 'open': ('boot', 'arrows-out-simple'), 'standaard': ('check-circle', None),
+    'breed': ('arrows-out-line-horizontal', None),
+    # braces en hulpmiddelen
+    'linksrechts': ('arrows-left-right', None), 'baleinen': ('columns', None), 'onesize': ('ruler', None),
+    'compressie': ('arrows-in', None), 'stabiel': ('shield-check', None), 'snelsluiting': ('lock-simple-open', None),
+    'siliconen': ('drop-half', None), 'neopreen': ('thermometer-hot', None), 'wasbaar': ('washing-machine', None),
+    'koud': ('snowflake', None), 'gewricht': ('bone', None), 'herstel': ('heartbeat', None), 'kind': ('baby', None),
+    'lopen': ('person-simple-walk', None), 'toilet': ('toilet', None), 'douche': ('shower', None), 'zitten': ('seat', None),
+    'trap': ('stairs', None), 'knippen': ('scissors', None), 'grip': ('hand-grabbing', None), 'onder-kleding': ('t-shirt', None), 'open': ('boot', 'arrows-out-simple'), 'standaard': ('check-circle', None),
 }
 
 def icon_exists(code):
@@ -128,7 +135,7 @@ def gemak(kop, items, photo=None):
         + ''.join(row(i, 96, 44) for i in items) + '</div>')
 
 # ---------- 3. Maathulp per maat ----------
-def maathulp(size, table, svg, melding, label='voetlengte', text='Zet je hiel tegen de muur en meet tot het puntje van je langste teen.', unit='cm'):
+def maathulp(size, table, svg, melding, label='voetlengte', text='Zet je hiel tegen de muur en meet tot het puntje van je langste teen.', unit='cm', upto=False):
     f = lambda n: f'{round(n*10)/10:g}'.replace('.', ',')
     r = next(x for x in table if x['value'] == size)
     many = len(table) > 12
@@ -150,6 +157,13 @@ def maathulp(size, table, svg, melding, label='voetlengte', text='Zet je hiel te
 .c.on{{background:{P["acc"]};border-color:{P["acc"]};color:#fff}}.c.on span{{color:#ffffffd9}}
 .pas{{display:flex;gap:18px;align-items:center;background:{P["warm"]};border-radius:28px;padding:22px 28px;font:500 28px/1.35 Inter}}
 .pas b{{flex:none;background:{P["ink"]};color:#fff;border-radius:99px;padding:8px 20px;font:700 26px Inter}}'''
+    if len(table) == 1:                       # one size: geen andere maten tonen
+        rng = f'tot {f(r["max"])}' if upto else f'{f(r["min"])}–{f(r["max"])}'
+        body = (f'<div class="w"><span class="tag">Maathulp</span><h1>{e(size)}: past bij een {e(label)} {rng} {unit}</h1>'
+                f'<div class="hero">{svg}<div class="big"><small>Jouw {e(label)}</small><b>{rng}<span>{unit}</span></b>'
+                f'<p>{e(text)}</p></div></div><div></div>'
+                + (f'<div class="pas"><b>{pas[0]}</b><span>{pas[1]}</span></div>' if pas else '') + '</div>')
+        return f'<!doctype html><html><head><meta charset="utf-8"><style>{css()}{extra}</style></head><body>{body}</body></html>'
     body = (f'<div class="w"><span class="tag">Maathulp</span><h1>Maat {e(size)} past bij deze {e(label)}</h1>'
             f'<div class="hero">{svg}<div class="big"><small>Jouw {e(label)}</small><b>{f(r["min"])}–{f(r["max"])}<span>{unit}</span></b>'
             f'<p>{e(text)}</p></div></div>'
