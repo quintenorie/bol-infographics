@@ -374,7 +374,9 @@ def build_model(r, m, d, h, sizes, rep):
         out('details', T.details(d['koppen'].get('details', 'Van dichtbij'), det))
 
     ch = r.chart(m['size_chart'])
-    unit = '' if ch and 'schoenmaat' in (ch['label'] + ch['measure']).lower() else 'cm'   # schoenmaat heeft geen eenheid
+    unit = '' if ch and 'schoenmaat' in ((ch.get('label') or '') + (ch.get('measure') or '')).lower() else 'cm'   # schoenmaat heeft geen eenheid
+    if ch and not ch.get('label'):
+        ch['label'] = ch.get('measure') or 'maat'
     if ch and not all(x.get('min') is not None and x.get('max') is not None for x in ch['table']):
         ch = None                                     # maattabel zonder centimeters (bijv. keuze per teen): geen maathulp
     elif not ch:
