@@ -31,7 +31,7 @@ TODAY = datetime.date.today().isoformat()
 
 # ------------------------------------------------------------------ tekst
 def parse(text):
-    d = dict(kop='', kenmerk=[], stap=[], voorwie=[], gemak=[], koppen={}, fotos={}, fouten=[])
+    d = dict(kop='', bol='', kenmerk=[], stap=[], voorwie=[], gemak=[], koppen={}, fotos={}, fouten=[])
     for raw in (text or '').replace('\r', '').split('\n'):
         line = raw.strip()
         if not line or ':' not in line:
@@ -40,6 +40,9 @@ def parse(text):
         key = key.lower()
         if key == 'kop':
             d['kop'] = val
+        elif key in ('bol', 'bol categorie'):             # Bol-categorie (productgroep) voor de feed
+            d['bol'] = '' if val.lower() in ('geen', '-', 'nee') else val
+            d['bol_gezet'] = True
         elif key.startswith('foto '):
             v = val.lower().replace(' ', '')
             if key == 'foto details' and re.fullmatch(r'\d+(,\d+)+', v):     # bijv. 'foto details: 6,2'
@@ -65,6 +68,8 @@ def parse(text):
             d['fouten'].append(f'Onbekend regeltype "{key}"')
     if not d['kop']:
         d['fouten'].append('Geen kop')
+    if not d['bol'] and not d.get('bol_gezet'):
+        d['fouten'].append('Geen Bol-categorie: zet bovenaan bijv. "bol: Brace"')
     return d
 
 # ------------------------------------------------------------------ bronnen
@@ -277,7 +282,8 @@ def slug(s):
     return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')[:60]
 
 def model_hash(m, sizes):
-    key = json.dumps([TEMPLATE_VERSION, m['text'], m['size_chart'], m['photos'], m.get('labels'), sorted(sizes), sorted(c['size'] or '' for c in m['children']),
+    text = re.sub(r'(?im)^[ \t]*bol( categorie)?[ \t]*:[^\n]*(\n|$)', '', m['text'] or '')   # bol-categorie verandert de afbeeldingen niet
+    key = json.dumps([TEMPLATE_VERSION, text, m['size_chart'], m['photos'], m.get('labels'), sorted(sizes), sorted(c['size'] or '' for c in m['children']),
                       open(os.path.join(ROOT, 'templates.py')).read()], ensure_ascii=False)
     return hashlib.sha256(key.encode()).hexdigest()[:10]
 
@@ -424,7 +430,7 @@ def main():
             kids = [c for c in m['children'] if c['enabled']]
             sizes = list(dict.fromkeys(c['size'] for c in kids if c['size']))
             h = model_hash(m, sizes)
-            rep = dict(sku=m['sku'], name=m['name'], fouten=list(d['fouten']), waarschuwingen=[], status='ongewijzigd', photos=m['photos'], labels=m.get('labels') or [])
+            rep = dict(sku=m['sku'], name=m['name'] + (f"  ·  Bol: {d['bol']}" if d['bol'] else ''), fouten=list(d['fouten']), waarschuwingen=[], status='ongewijzigd', photos=m['photos'], labels=m.get('labels') or [])
             old = manifest['models'].get(m['sku'])
             have = old and old['hash'] == h and all(os.path.exists(os.path.join(IMG, f))
                                                      for f in list(old['files'].values()) + list(old['maat'].values()))
@@ -440,7 +446,7 @@ def main():
                 if not c['ean']:
                     rep['waarschuwingen'].append(f'{c["sku"]} heeft geen EAN')
                     continue
-                row = dict(ean=c['ean'], sku=c['sku'], parent=m['sku'], size=c['size'] or '')
+                row = dict(ean=c['ean'], sku=c['sku'], parent=m['sku'], size=c['size'] or '', bol_categorie=d['bol'])
                 for a in ATTRS:
                     kind = a[len('bol_img_'):]
                     fn = (maat.get(c['size']) or maat.get('*')) if kind == 'maathulp' else files.get(kind)
