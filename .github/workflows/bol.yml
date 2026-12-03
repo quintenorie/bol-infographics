@@ -12,6 +12,9 @@ on:
         description: "Ook fotobladen maken (alle productfoto's in raster, om te labelen)"
         type: boolean
         default: false
+      fotobladen_filter:
+        description: "Fotobladen alleen voor deze namen, komma-gescheiden met % als joker (leeg = MISSING_LIKE)"
+        required: false
 
 permissions:
   contents: write
@@ -49,10 +52,12 @@ jobs:
         env:
           MAGENTO_URL: ${{ secrets.MAGENTO_URL }}
           MAGENTO_TOKEN: ${{ secrets.MAGENTO_TOKEN }}
+          CF_PIPELINE_KEY: ${{ secrets.CF_PIPELINE_KEY }}
           PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
           ONLY_SKUS: ${{ inputs.only_skus || vars.ONLY_SKUS }}
           MISSING_LIKE: ${{ vars.MISSING_LIKE || 'Varomed%' }}
           FOTOBLADEN: ${{ inputs.fotobladen }}
+          FOTOBLADEN_LIKE: ${{ inputs.fotobladen_filter }}
         run: python generate.py
 
       - name: Publiceren
