@@ -250,19 +250,75 @@ class Renderer:
         self.p.screenshot(path=out, type='jpeg', quality=88, clip=dict(x=0, y=0, width=1200, height=1200))
 
     def chart(self, size_chart):
-        """Leest de maattabel met dezelfde engine als de webshop."""
+        """Leest de maattabel met dezelfde engine als de webshop.
+        Ook maattabellen met meerdere meetpunten (bv. bovenbeen + kuit) en sjablonen waarvan
+        het pictogram door de engine getekend wordt (pols, duim, nek, steunkous)."""
         if not size_chart or '[maatadvies]' not in size_chart:
             return None
         txt = re.sub(r'<[^>]+>', '', re.sub(r'</p>\s*<p>', '\n', size_chart))
         txt = H.unescape(txt)
+        if self.engine is None:   # tekenfunctie van de engine beschikbaar maken (alleen in deze kopie)
+            self.engine = open(os.path.join(ROOT, 'engine/akh-maat-engine.js'), encoding='utf-8').read().replace(
+                'resolve: resolve, check: check}', 'resolve: resolve, check: check, illustration: illustration}')
         self.p.set_content('<body></body>')
-        self.p.add_script_tag(path=os.path.join(ROOT, 'engine/akh-maat-engine.js'))
+        self.p.add_script_tag(content=self.engine)
         return self.p.evaluate('''t => { const A = window.AKHMaat, r = A.check(t), c = r.config;
             if (!c || !c.mappings || !c.mappings.length) return null;
-            const m = c.mappings[0], tpl = A.templates[c.template] || {}, meta = (tpl.measures || {})[m.measure] || {};
+            const m = c.mappings[0], tpl = A.templates[c.template] || {}, ms = tpl.measures || {};
+            const pic = k => { const x = ms[k] || {};
+                if (x.svg) return [x.svg, 'meta'];
+                if (x.illustration && A.illustration) return [A.illustration(x.illustration), 'tekening'];
+                if (tpl.svg) return [tpl.svg, 'sjabloon'];
+                return ['', 'geen']; };
             const mel = (t.match(/melding\\s*:\\s*valt\\s+(klein|ruim)/i) || [])[1] || null;
-            return {template: c.template, measure: m.measure, table: m.table, svg: meta.svg || '', label: meta.label || m.measure,
+            if (m.type === 'fit') {                       // meerdere meetpunten per maat
+                const keys = [];
+                (tpl.order || []).concat(...m.table.map(x => Object.keys(x))).forEach(k => {
+                    if (keys.indexOf(k) === -1 && m.table.some(x => Array.isArray(x[k]))) keys.push(k); });
+                const open = k => m.table.some(x => Array.isArray(x[k]) && (x[k][1] % 1 > 0.98 || (x[k][0] % 1 > 0.005 && x[k][0] % 1 < 0.02)));
+                const p = keys.find(k => !open(k)) || keys[0];
+                if (!p) return null;
+                const lab = k => (ms[k] || {}).label || k, pc = pic(p);
+                return {template: c.template, measure: p, fit: true, svg: pc[0], svgsrc: pc[1], label: lab(p),
+                        text: (ms[p] || {}).text || '', melding: mel,
+                        table: m.table.filter(x => Array.isArray(x[p])).map(x => ({value: x.value, min: x[p][0], max: x[p][1],
+                            extra: keys.filter(k => k !== p && Array.isArray(x[k])).map(k => ({label: lab(k), min: x[k][0], max: x[k][1]}))}))};
+            }
+            const pc = pic(m.measure), meta = ms[m.measure] || {};
+            return {template: c.template, measure: m.measure, table: m.table, svg: pc[0], svgsrc: pc[1], label: meta.label || m.measure,
                     text: meta.text || '', melding: mel}; }''', txt)
+
+MAAT_VERSION = 'maat2'      # alleen voor modellen waarvan de maathulp hierdoor verandert
+
+def chart_changed(ch):
+    """Verandert de maathulp door de uitbreiding (meerdere meetpunten, getekend pictogram, open grenzen)?"""
+    if not ch:
+        return False
+    openb = any((x.get('max') or 0) % 1 > 0.98 for x in ch['table'] if x.get('max') is not None)
+    return bool(ch.get('fit') or ch.get('svgsrc') != 'meta' or openb)
+
+def fmt_rng(lo, hi):
+    """Bereik als tekst; '< 35' en '> 47' uit de engine (34,99 / 47,01) als 'tot 35' / 'vanaf 47'."""
+    f = lambda n: f'{round(n*10)/10:g}'.replace('.', ',')
+    if hi is not None and hi % 1 > 0.98:
+        return f'tot {f(round(hi + 0.01, 1))}'
+    if lo is not None and 0.005 < lo % 1 < 0.02:
+        return f'vanaf {f(round(lo - 0.01, 1))}'
+    return f'{f(lo)}–{f(hi)}'
+
+def maat_html(size, table, svg, melding, label, text, unit='cm', upto=False):
+    """Maathulp uit templates.py, aangevuld met open grenzen en de overige meetpunten van de gekozen maat."""
+    html = T.maathulp(size, table, svg, melding, label, text, unit=unit, upto=upto)
+    f = lambda n: f'{round(n*10)/10:g}'.replace('.', ',')
+    for x in table:                                   # 16–35 cm -> tot 35 cm
+        plain, nice = f'{f(x["min"])}–{f(x["max"])}', fmt_rng(x['min'], x['max'])
+        if plain != nice:
+            html = html.replace(f'<b>{plain}<span>', f'<b>{nice}<span>').replace(f'<span>{plain} {unit}</span>', f'<span>{nice} {unit}</span>')
+    r = next((x for x in table if x['value'] == size), None)
+    if r and r.get('extra'):
+        ex = ' · '.join(f'{H.escape(e["label"])} {fmt_rng(e["min"], e["max"])} {unit}' for e in r['extra'])
+        html = html.replace('</p></div></div>', f'</p><p style="margin-top:14px;color:#10282d;font-weight:700">Plus: {ex}</p></div></div>', 1)
+    return html
 
 def recolor(svg, template, measure):
     for a, b in [('#2399c7', '#0b6e78'), ('#cfe4ee', '#cde3e6'), ('#bcd8e5', '#b5d4d8'), ('#a9c9d8', '#a3c7cc')]:
@@ -281,10 +337,10 @@ def slug(s):
     s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode()
     return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')[:60]
 
-def model_hash(m, sizes):
+def model_hash(m, sizes, extra=None):
     text = re.sub(r'(?im)^[ \t]*bol( categorie)?[ \t]*:[^\n]*(\n|$)', '', m['text'] or '')   # bol-categorie verandert de afbeeldingen niet
     key = json.dumps([TEMPLATE_VERSION, text, m['size_chart'], m['photos'], m.get('labels'), sorted(sizes), sorted(c['size'] or '' for c in m['children']),
-                      open(os.path.join(ROOT, 'templates.py')).read()], ensure_ascii=False)
+                      open(os.path.join(ROOT, 'templates.py')).read()] + ([extra] if extra else []), ensure_ascii=False)
     return hashlib.sha256(key.encode()).hexdigest()[:10]
 
 # trefwoorden in de alt-tekst (label) van een productfoto
@@ -391,7 +447,7 @@ def build_model(r, m, d, h, sizes, rep):
     elif len(ch['table']) == 1:                                     # one size: één maathulp voor alle varianten
         v = ch['table'][0]['value']
         fn = f'{base}-maat-{slug(v)}-{h}.jpg'
-        r.jpg(T.maathulp(v, ch['table'], recolor(ch['svg'], ch['template'], ch['measure']), ch['melding'], ch['label'],
+        r.jpg(maat_html(v, ch['table'], recolor(ch['svg'], ch['template'], ch['measure']), ch['melding'], ch['label'],
                          first_sentence(ch['text']),
                          upto=bool(re.search(r':\s*tot\s', m['size_chart'], re.I)), unit=unit), os.path.join(IMG, fn))
         maat['*'] = fn
@@ -411,7 +467,7 @@ def build_model(r, m, d, h, sizes, rep):
                 continue
             fn = f'{base}-maat-{slug(v)}-{h}.jpg'
             if not os.path.exists(os.path.join(IMG, fn)):
-                r.jpg(T.maathulp(v, table, svg, ch['melding'], ch['label'], first_sentence(ch['text']), unit=unit), os.path.join(IMG, fn))
+                r.jpg(maat_html(v, table, svg, ch['melding'], ch['label'], first_sentence(ch['text']), unit=unit), os.path.join(IMG, fn))
             maat[s] = fn
     return files, maat
 
@@ -429,7 +485,7 @@ def main():
             d = parse(m['text'])
             kids = [c for c in m['children'] if c['enabled']]
             sizes = list(dict.fromkeys(c['size'] for c in kids if c['size']))
-            h = model_hash(m, sizes)
+            h = model_hash(m, sizes, MAAT_VERSION if chart_changed(r.chart(m['size_chart'])) else None)
             rep = dict(sku=m['sku'], name=m['name'] + (f"  ·  Bol: {d['bol']}" if d['bol'] else ''), fouten=list(d['fouten']), waarschuwingen=[], status='ongewijzigd', photos=m['photos'], labels=m.get('labels') or [])
             old = manifest['models'].get(m['sku'])
             have = old and old['hash'] == h and all(os.path.exists(os.path.join(IMG, f))
